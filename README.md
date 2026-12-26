@@ -9,6 +9,7 @@ everything needed to measure it again.
 | Project | Compared with | State |
 | --- | --- | --- |
 | [Tazel](https://github.com/Canonique/tazel) | Bazel, Gradle, Cargo | being moved here |
+| [Catch3](https://github.com/Canonique/catch3) | GoogleTest, Catch2, Boost.Test | active |
 | [fyamloxide](https://github.com/Canonique/fyamloxide) | saphyr, noyalib | planned |
 
 ## What Belongs Here

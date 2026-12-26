@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+name: Catch3
+
+# Measures Catch3 beside GoogleTest, Catch2 and Boost.Test on one machine, started by hand.
+# Pull requests changing catch3/ run a small smoke workload to verify the harness.
+
+on:
+  workflow_dispatch:
+    inputs:
+      catch3:
+        description: Release version of Catch3 (e.g. 0.8.0) or full commit SHA of Canonique/catch3
+        default: "0.8.0"
+        required: true
+      catch2:
+        description: Tag of catchorg/Catch2
+        default: v3.16.1
+        required: true
+      gtest:
+        description: Tag of google/googletest
+        default: v1.18.0
+        required: true
+      tus:
+        description: Translation units in the medium suite (50 tests per TU)
+        default: "20"
+        required: true
+      runs:
+        description: Measured rounds per scenario
+        default: "7"
+        required: true
+      tools:
+        description: Frameworks, separated by commas
+        default: catch3,catch2,gtest,boost
+        required: true
+      compiler:
+        description: C++ compiler (g++ or clang++)
+        default: g++
+        required: true
+  pull_request:
+    paths:
+      - catch3/*.py
+      - .github/workflows/catch3.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catch3-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CATCH3_REF: ${{ inputs.catch3 || '0.8.0' }}
+  CATCH2_TAG: ${{ inputs.catch2 || 'v3.16.1' }}
+  GTEST_TAG: ${{ inputs.gtest || 'v1.18.0' }}
+  TUS: ${{ inputs.tus || '3' }}
+  RUNS: ${{ inputs.runs || '2' }}
+  TOOLS: ${{ inputs.tools || 'catch3,catch2,gtest,boost' }}
+  COMPILER: ${{ inputs.compiler || 'g++' }}
+  SCALAR_ASSERTIONS: ${{ github.event_name == 'workflow_dispatch' && '100000' || '10000' }}
+  MATCHER_ASSERTIONS: ${{ github.event_name == 'workflow_dispatch' && '10000' || '1000' }}
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build tools and Boost.Test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libboost-test-dev clang
+
+      - name: Fetch pinned framework sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/src"
+          # Catch3: accept either release version (0.8.0 -> tag catch3-0.8.0) or full commit SHA
+          git init --quiet "$RUNNER_TEMP/src/catch3"
+          if [[ "$CATCH3_REF" == *.* ]]; then
+            git -C "$RUNNER_TEMP/src/catch3" fetch --quiet --depth 1 https://github.com/Canonique/catch3.git "refs/tags/catch3-$CATCH3_REF"
+          else
+            git -C "$RUNNER_TEMP/src/catch3" fetch --quiet --depth 1 https://github.com/Canonique/catch3.git "$CATCH3_REF"
+          fi
+          git -C "$RUNNER_TEMP/src/catch3" checkout --quiet FETCH_HEAD
+
+          git clone --quiet --depth 1 --branch "$CATCH2_TAG" https://github.com/catchorg/Catch2.git "$RUNNER_TEMP/src/catch2"
+          git clone --quiet --depth 1 --branch "$GTEST_TAG" https://github.com/google/googletest.git "$RUNNER_TEMP/src/gtest"
+
+      - name: Generate workloads
+        run: |
+          python3 catch3/generate.py "$RUNNER_TEMP/work" \
+            --tus "$TUS" \
+            --scalar-assertions "$SCALAR_ASSERTIONS" \
+            --matcher-assertions "$MATCHER_ASSERTIONS"
+
+      - name: Measure frameworks
+        run: |
+          python3 catch3/run.py "$RUNNER_TEMP/work" "$RUNNER_TEMP/results" \
+            --catch3-src "$RUNNER_TEMP/src/catch3" \
+            --catch2-src "$RUNNER_TEMP/src/catch2" \
+            --gtest-src "$RUNNER_TEMP/src/gtest" \
+            --catch3-label "$CATCH3_REF" \
+            --catch2-label "$CATCH2_TAG" \
+            --gtest-label "$GTEST_TAG" \
+            --tools "$TOOLS" \
+            --runs "$RUNS" \
+            --tus "$TUS" \
+            --scalar-assertions "$SCALAR_ASSERTIONS" \
+            --matcher-assertions "$MATCHER_ASSERTIONS" \
+            --compiler "$COMPILER"
+          cat "$RUNNER_TEMP/results/results.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catch3-results
+          path: ${{ runner.temp }}/results
