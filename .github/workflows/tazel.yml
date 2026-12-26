@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+name: Tazel
+
+# Measures Tazel beside Bazel, Gradle and Cargo on one machine, started by hand. The results are an artifact of the run;
+# they are published with a pull request that adds them to tazel/results. A pull request that changes the benchmark runs
+# the smallest workload once, to see that everything still works.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tazel:
+        description: Version of Tazel
+        default: 0.8.3
+        required: true
+      libraries:
+        description: Libraries of the workload
+        default: "50"
+        required: true
+      files:
+        description: Sources in each library
+        default: "20"
+        required: true
+      runs:
+        description: Runs of each scenario
+        default: "10"
+        required: true
+      tools:
+        description: Tools, separated by commas
+        default: raw,tazel,bazel,gradle,cargo
+        required: true
+  pull_request:
+    paths:
+      - tazel/*.cs
+      - .github/workflows/tazel.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tazel-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAZEL_VERSION: ${{ inputs.tazel || '0.8.3' }}
+  LIBRARIES: ${{ inputs.libraries || '3' }}
+  FILES: ${{ inputs.files || '2' }}
+  RUNS: ${{ inputs.runs || '2' }}
+  TOOLS: ${{ inputs.tools || 'raw,tazel,bazel,gradle,cargo' }}
+  HYPERFINE_VERSION: 2.0.0
+  HYPERFINE_SHA256: ae2beda2ac99c098427e4f755244552daf20e514422889cca6d44421e2d93c87
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install hyperfine and Tazel
+        run: |
+          mkdir -p "$HOME/tools" && cd "$HOME/tools"
+          name=hyperfine-v$HYPERFINE_VERSION-x86_64-unknown-linux-gnu
+          curl --fail --silent --show-error --location --remote-name "https://github.com/sharkdp/hyperfine/releases/download/v$HYPERFINE_VERSION/$name.tar.gz"
+          echo "$HYPERFINE_SHA256  $name.tar.gz" | sha256sum --check --strict
+          tar xf "$name.tar.gz"
+          release=https://github.com/Canonique/tazel/releases/download/tazel-$TAZEL_VERSION
+          curl --fail --silent --show-error --location --remote-name "$release/tazel-$TAZEL_VERSION-linux-x64.tar.xz" --remote-name "$release/tazel-$TAZEL_VERSION.sha256sums"
+          sha256sum --check --strict --ignore-missing "tazel-$TAZEL_VERSION.sha256sums"
+          mkdir tazel && tar xf "tazel-$TAZEL_VERSION-linux-x64.tar.xz" --directory tazel
+          tazel=$(find "$PWD/tazel" -name tazel -type f -perm -u+x | head -1)
+          { echo "$PWD/$name"; dirname "$tazel"; } >> "$GITHUB_PATH"
+
+      # The scope that memory is read from needs a user manager, which a runner does not start by itself.
+      - name: Start the user manager of systemd
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      - name: Generate the workload
+        run: dotnet run tazel/generate.cs -- "$RUNNER_TEMP/w" "$LIBRARIES" "$FILES"
+
+      - name: Measure
+        run: |
+          dotnet run tazel/run.cs -- "$RUNNER_TEMP/w" "$RUNNER_TEMP/results" --runs "$RUNS" --tools "$TOOLS"
+          cat "$RUNNER_TEMP/results/results.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tazel-results
+          path: ${{ runner.temp }}/results
