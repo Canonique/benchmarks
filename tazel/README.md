@@ -50,5 +50,9 @@ dotnet run tazel/generate.cs -- work/medium 50 20
 dotnet run tazel/run.cs -- work/medium work/results --runs 10
 ```
 
+`--quick true` leaves out everything that compiles the whole project, for looking at one change of Tazel. On GitHub, the version
+may also be a full commit of Tazel. Neither kind of result is published here: a published one has every scenario and a
+released version.
+
 The usual sizes are small (10 libraries with 10 sources), medium (50 with 20) and large (200 with 25). Build nothing else
 meanwhile.

@@ -6,7 +6,8 @@
 // from the start of the command to its end, and the memory of a clean build with the daemon cold. raw is the compiler,
 // ar and the linker called by a shell script, the least any tool can take.
 //
-// Usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools a,b]
+// Usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools a,b] [--quick true]
+// --quick leaves out what compiles the whole project: clean builds, changes of the common header, and memory.
 // Needs hyperfine 2, systemd's user manager (cgroup v2), GCC, and each tool on PATH; TAZEL names the tazel to measure.
 
 using System;
@@ -22,13 +23,14 @@ using System.Threading.Tasks;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools raw,tazel,bazel,gradle,cargo]");
+    Console.Error.WriteLine("usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools raw,tazel,bazel,gradle,cargo] [--quick true]");
     return 2;
 }
 
 var workload = Path.GetFullPath(args[0]);
 var results = Path.GetFullPath(args[1]);
 var runs = 10;
+var quick = false;
 var jobs = Environment.ProcessorCount;
 string[] chosen = ["raw", "tazel", "bazel", "gradle", "cargo"];
 for (var i = 2; i + 1 < args.Length; i += 2)
@@ -40,6 +42,9 @@ for (var i = 2; i + 1 < args.Length; i += 2)
             break;
         case "--jobs":
             jobs = int.Parse(args[i + 1], CultureInfo.InvariantCulture);
+            break;
+        case "--quick":
+            quick = bool.Parse(args[i + 1]);
             break;
         case "--tools":
             chosen = args[i + 1].Split(',');
@@ -103,6 +108,11 @@ foreach (var name in chosen)
             ("macro changed in a common header", build, newValue, 1),
             ("no-op build, daemon cold", build, stop, 0),
         ];
+    if (quick)
+    {
+        scenarios.RemoveAll(entry => !entry.Scenario.StartsWith("no-op", StringComparison.Ordinal) && entry.Scenario != "one source edited");
+    }
+
     foreach (var (scenario, command, prepare, warmup) in scenarios)
     {
         var json = Path.Combine(results, $"{name}-{Slug(scenario)}.json");
@@ -118,8 +128,12 @@ foreach (var name in chosen)
         Console.WriteLine($"{name}, {scenario}: {row.Median:F0} ms");
     }
 
-    Shell(directory, $"{clean}; {stop}");
-    memory.Add(MemoryOf(name, directory, build));
+    if (!quick)
+    {
+        Shell(directory, $"{clean}; {stop}");
+        memory.Add(MemoryOf(name, directory, build));
+    }
+
     Shell(directory, stop);
 }
 
@@ -147,8 +161,12 @@ foreach (var scenario in report.Select(row => row.Scenario).Distinct())
     text.AppendLine();
 }
 
-text.AppendLine("### Peak memory of a clean build, daemon cold").AppendLine()
-    .AppendLine("| Tool | Largest sum of the resident memory of all processes (MiB) | Peak of the cgroup, with page cache (MiB) |").AppendLine("| --- | ---: | ---: |");
+if (memory.Count > 0)
+{
+    text.AppendLine("### Peak memory of a clean build, daemon cold").AppendLine()
+        .AppendLine("| Tool | Largest sum of the resident memory of all processes (MiB) | Peak of the cgroup, with page cache (MiB) |").AppendLine("| --- | ---: | ---: |");
+}
+
 foreach (var row in memory.OrderBy(row => row.AggregateRss))
 {
     text.AppendLine(CultureInfo.InvariantCulture, $"| {row.Tool} | {row.AggregateRss >> 20} | {row.CgroupPeak >> 20} |");
