@@ -37,7 +37,8 @@ the cgroup, which counts the page cache too.
   ([tazel#220](https://github.com/Canonique/tazel/issues/220)), so its cold and warm times are the same thing measured twice.
 - **Bazel** and **Gradle** do their work in a server or daemon, which stays after a build and keeps its memory.
 - **Cargo** has none. It also compiles the `cc` crate and every `build.rs` in a clean build, which the others have no
-  counterpart for.
+  counterpart for. The crate compiles in parallel (its feature `parallel`), but the build script of a library compiles all
+  of its sources again when one of them changes.
 - After a comment in a common header all tools compile everything again, unless they look at more than the bytes of a file.
 
 ## Running It

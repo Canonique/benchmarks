@@ -292,8 +292,10 @@ void WriteCargo(string root)
         resolver = "3"
         members = [{string.Join(", ", members)}]
 
-        [workspace.dependencies]
-        cc = "={CcCrate}"
+        [workspace.dependencies.cc]
+        version = "={CcCrate}"
+        # Without this feature the crate compiles one file after another.
+        features = ["parallel"]
         """);
     var flags = string.Concat(Flags.Select(flag => $".flag({Quote(flag)})"));
     for (var k = 0; k < libraries; k++)
@@ -305,7 +307,6 @@ void WriteCargo(string root)
             name = "{Lib(k)}"
             version = "1.0.0"
             edition = "2024"
-            links = "{Lib(k)}"
 
             [dependencies]
             {deps}
