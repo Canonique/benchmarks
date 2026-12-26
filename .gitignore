@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+/work/
+bin/
+obj/
