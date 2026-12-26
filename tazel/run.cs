@@ -75,9 +75,11 @@ var tools = new Dictionary<string, (string Build, string Clean, string Stop)>
 
 const string Header = "common/include/common/config.hpp";
 // Every edit differs from the last: Tazel and Bazel judge files by their content, not their time.
-string Comment(string file) => $"echo \"// $(date +%s%N)\" >> {file}";
-string Leaf(string tool) => tool == "cargo" ? "crates/lib0/src/f0.cpp" : "libs/lib0/src/f0.cpp";
-var newValue = $"sed -i \"s/BENCH_VERSION .*/BENCH_VERSION $(( $(date +%s%N) / 1000000 % 1000000000 ))/\" {Header}";
+const string Number = "$(( $(date +%s%N) / 1000000 % 900000000 + 100000000 ))";
+var newComment = $"echo \"// {Number}\" >> {Header}";
+var newValue = $"sed -i \"s/BENCH_VERSION .*/BENCH_VERSION {Number}/\" {Header}";
+// A text the function uses, so that the object file changes and the archive and the program have to be made again.
+string NewCode(string tool) => $"sed -i 's/\"-0-0[^\"]*\"/\"-0-0-'{Number}'\"/' {(tool == "cargo" ? "crates" : "libs")}/lib0/src/f0.cpp";
 
 var report = new List<Row>();
 var memory = new List<Memory>();
@@ -89,15 +91,15 @@ foreach (var name in chosen)
     Shell(directory, build);
 
     List<(string Scenario, string Command, string Prepare, int Warmup)> scenarios = name == "raw"
-        ? [("clean build, daemon cold", build, clean, 1), ("one source edited", "sh one.sh", Comment(Leaf(name)), 1)]
+        ? [("clean build, daemon cold", build, clean, 1), ("one source edited", "sh one.sh", NewCode(name), 1)]
         :
         [
             // Cleaning starts Tazel's daemon, Bazel's server and Gradle's daemon, so they are stopped after it.
             ("clean build, daemon cold", build, $"{clean}; {stop}", 0),
             ("clean build, daemon warm", build, $"{clean}; {build}; {clean}", 0),
             ("no-op build", build, "true", 1),
-            ("one source edited", build, Comment(Leaf(name)), 1),
-            ("comment added to a common header", build, Comment(Header), 1),
+            ("one source edited", build, NewCode(name), 1),
+            ("comment added to a common header", build, newComment, 1),
             ("macro changed in a common header", build, newValue, 1),
             ("no-op build, daemon cold", build, stop, 0),
         ];

@@ -21,7 +21,7 @@ the tool's own time.
 | Clean build, daemon cold | all outputs are gone, and the daemon or server is stopped |
 | Clean build, daemon warm | all outputs are gone; the daemon has built the project before |
 | No-op build | nothing |
-| One source edited | a comment in one source of the first library |
+| One source edited | a text that one function of the first library uses, so the archive and the program change too |
 | Comment added to a common header | a comment in a header that every source includes |
 | Macro changed in a common header | the value of a macro in that header |
 | No-op build, daemon cold | the daemon or server is stopped |
