@@ -1,0 +1,53 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# Tazel Beside Bazel, Gradle and Cargo
+
+What a user waits for when building the same C++ project with each tool.
+
+## The Workload
+
+`generate.cs` writes one project in the layout of each tool: static libraries of which each depends on the two before it,
+and a program that uses the last. All tools compile the same sources with GCC, `-std=c++17 -O2`, and the same number of
+jobs. Cargo builds the C++ with the `cc` crate from `build.rs`, the usual way for a Rust project that has some.
+
+`raw` is no tool: a shell script that calls `g++`, `ar` and the linker, and nothing else. What a tool takes beyond it is
+the tool's own time.
+
+## The Scenarios
+
+| Scenario | What changes before each run |
+| --- | --- |
+| Clean build, daemon cold | all outputs are gone, and the daemon or server is stopped |
+| Clean build, daemon warm | all outputs are gone; the daemon has built the project before |
+| No-op build | nothing |
+| One source edited | a comment in one source of the first library |
+| Comment added to a common header | a comment in a header that every source includes |
+| Macro changed in a common header | the value of a macro in that header |
+| No-op build, daemon cold | the daemon or server is stopped |
+
+Local and remote caches that would answer a clean build are off or emptied. Times go from the start of the command to its
+end, measured with hyperfine. Memory is read from a scope of its own during a clean build, in two ways that must not be
+compared with each other: the largest sum of the resident memory of all processes, sampled every 10 ms, and the peak of
+the cgroup, which counts the page cache too.
+
+## What to Know About Each Tool
+
+- **Tazel** up to 0.8.3 has a daemon that runs no commands yet
+  ([tazel#220](https://github.com/Canonique/tazel/issues/220)), so its cold and warm times are the same thing measured twice.
+- **Bazel** and **Gradle** do their work in a server or daemon, which stays after a build and keeps its memory.
+- **Cargo** has none. It also compiles the `cc` crate and every `build.rs` in a clean build, which the others have no
+  counterpart for.
+- After a comment in a common header all tools compile everything again, unless they look at more than the bytes of a file.
+
+## Running It
+
+On GitHub: **Actions**, **Tazel**, **Run workflow**. On a machine of your own, with .NET 10, GCC, hyperfine 2, bazelisk, Gradle, Cargo and Tazel:
+
+```sh
+dotnet run tazel/generate.cs -- work/medium 50 20
+dotnet run tazel/run.cs -- work/medium work/results --runs 10
+```
+
+The usual sizes are small (10 libraries with 10 sources), medium (50 with 20) and large (200 with 25). Build nothing else
+meanwhile.
