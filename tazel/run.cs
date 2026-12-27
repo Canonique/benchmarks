@@ -23,7 +23,7 @@ using System.Threading.Tasks;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools raw,tazel,bazel,gradle,cargo] [--quick true]");
+    Console.Error.WriteLine("usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools raw,tazel,bazel,bazel-local,gradle,cargo] [--quick true]");
     return 2;
 }
 
@@ -32,7 +32,7 @@ var results = Path.GetFullPath(args[1]);
 var runs = 10;
 var quick = false;
 var jobs = Environment.ProcessorCount;
-string[] chosen = ["raw", "tazel", "bazel", "gradle", "cargo"];
+string[] chosen = ["raw", "tazel", "bazel", "bazel-local", "gradle", "cargo"];
 for (var i = 2; i + 1 < args.Length; i += 2)
 {
     switch (args[i])
@@ -74,6 +74,8 @@ var tools = new Dictionary<string, (string Build, string Clean, string Stop)>
     ["tazel"] = ($"{tazel} --color never build //app:app --mode release --jobs {jobs}",
         $"{tazel} clean --expunge && {tazel} trash empty", $"{tazel} dotnet daemon terminate"),
     ["bazel"] = ($"bazelisk build -c opt --jobs={jobs} //app", "bazelisk clean", "bazelisk shutdown"),
+    // By default Bazel runs each action in a sandbox, which no other tool here does.
+    ["bazel-local"] = ($"bazelisk build -c opt --jobs={jobs} --spawn_strategy=local //app", "bazelisk clean", "bazelisk shutdown"),
     ["gradle"] = ($"gradle --console=plain -q --max-workers={jobs} assembleRelease", "gradle --console=plain -q clean", "gradle --stop -q"),
     ["cargo"] = ($"cargo build --release -q -j {jobs}", "cargo clean -q", "true"),
 };
@@ -89,9 +91,11 @@ string NewCode(string tool) => $"sed -i 's/\"-0-0[^\"]*\"/\"-0-0-'{Number}'\"/' 
 // Where each tool leaves the program. LLD writes its name into it and gold a note of its own; GNU ld writes nothing.
 var programs = new Dictionary<string, string>
 {
-    ["raw"] = "out", ["tazel"] = ".tazel/out", ["bazel"] = "\"$(readlink -f bazel-bin)/app\"", ["gradle"] = "app/build", ["cargo"] = "target/release",
+    ["raw"] = "out", ["tazel"] = ".tazel/out", ["bazel"] = "\"$(readlink -f bazel-bin)/app\"",
+    ["bazel-local"] = "\"$(readlink -f bazel-bin)/app\"", ["gradle"] = "app/build", ["cargo"] = "target/release",
 };
-string LinkerOf(string tool) => Shell(Path.Combine(workload, tool), $"program=$(find {programs[tool]} -name app -type f -perm -u+x -size +8k | head -1); " +
+string DirectoryOf(string tool) => Path.Combine(workload, tool == "bazel-local" ? "bazel" : tool);
+string LinkerOf(string tool) => Shell(DirectoryOf(tool), $"program=$(find {programs[tool]} -name app -type f -perm -u+x -size +8k | head -1); " +
     "if [ -z \"$program\" ]; then echo unknown; elif readelf -p .comment \"$program\" | grep -q LLD; then echo LLD; " +
     "elif readelf -SW \"$program\" | grep -q gold-version; then echo gold; else echo 'GNU ld'; fi").Trim();
 
@@ -101,7 +105,7 @@ var memory = new List<Memory>();
 foreach (var name in chosen)
 {
     var (build, clean, stop) = tools[name];
-    var directory = Path.Combine(workload, name);
+    var directory = DirectoryOf(name);
     // Fetches what the build needs (rules_cc, the cc crate, Gradle's plugins) once, before anything is measured.
     Shell(directory, build);
 
@@ -153,7 +157,7 @@ var machine = Shell(workload, "export LC_ALL=C; echo \"$(lscpu | sed -n 's/^Mode
 var versions = string.Join('\n', new[]
 {
     "g++ --version | head -1", "hyperfine --version",
-    chosen.Contains("tazel") ? $"{tazel} version" : "", chosen.Contains("bazel") ? "cd ../bazel && bazelisk --version" : "",
+    chosen.Contains("tazel") ? $"{tazel} version" : "", chosen.Any(name => name.StartsWith("bazel", StringComparison.Ordinal)) ? "cd ../bazel && bazelisk --version" : "",
     chosen.Contains("gradle") ? "gradle --version | grep '^Gradle'" : "", chosen.Contains("cargo") ? "cargo --version" : "",
 }.Where(command => command.Length > 0).Select(command => Shell(Path.Combine(workload, "raw"), command).Trim()));
 

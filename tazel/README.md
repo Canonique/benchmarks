@@ -68,6 +68,9 @@ Earlier: [0.8.3, small](results/2026-12-26-tazel-0.8.3-small/results.md), [0.8.3
 - **Tazel** up to 0.8.3 has a daemon that runs no commands yet
   ([tazel#220](https://github.com/Canonique/tazel/issues/220)), so its cold and warm times are the same thing measured twice.
 - **Bazel** and **Gradle** do their work in a server or daemon, which stays after a build and keeps its memory.
+- **Bazel's sandbox:** by default Bazel runs each action in a sandbox, which finds dependencies that nobody declared. No other
+  tool here does that, so `bazel-local` is the same build with `--spawn_strategy=local`. Results before 2026-12-28 have
+  only the default.
 - **The linker** is not the same for all: Bazel takes LLD or gold by itself where it finds one. Tazel up to 0.8.5, Gradle and
   Cargo leave it to GCC, which takes GNU ld. Each result since 2026-12-28 names the linker of each program;
   the earlier ones do not record it. The input `lld` of the workflow installs LLD, which GitHub's machines may lack.
