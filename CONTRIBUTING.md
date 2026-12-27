@@ -11,4 +11,5 @@ not Canonique's.
 - A new tool comes with its version pinned, does the same work as the others, and has its caches off for clean builds.
 - Results are not edited by hand. They are the files a run wrote.
 
-Code is contributed under the MIT License, results and texts under CC BY 4.0.
+By contributing, you confirm that you have the right to submit your contribution, and you agree that its code is licensed
+under the MIT License, and its results and texts under CC BY 4.0.
