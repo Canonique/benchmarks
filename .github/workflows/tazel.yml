@@ -28,7 +28,7 @@ on:
         required: true
       tools:
         description: Tools, separated by commas
-        default: raw,tazel,bazel,gradle,cargo
+        default: raw,tazel,bazel,bazel-local,gradle,cargo
         required: true
       quick:
         description: Only builds with little or nothing to do
@@ -57,7 +57,7 @@ env:
   LIBRARIES: ${{ inputs.libraries || '3' }}
   FILES: ${{ inputs.files || '2' }}
   RUNS: ${{ inputs.runs || '2' }}
-  TOOLS: ${{ inputs.tools || 'raw,tazel,bazel,gradle,cargo' }}
+  TOOLS: ${{ inputs.tools || 'raw,tazel,bazel,bazel-local,gradle,cargo' }}
   QUICK: ${{ inputs.quick || 'false' }}
   HYPERFINE_VERSION: 2.0.0
   HYPERFINE_SHA256: ae2beda2ac99c098427e4f755244552daf20e514422889cca6d44421e2d93c87
