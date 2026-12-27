@@ -86,6 +86,16 @@ var newValue = $"sed -i \"s/BENCH_VERSION .*/BENCH_VERSION {Number}/\" {Header}"
 // A text the function uses, so that the object file changes and the archive and the program have to be made again.
 string NewCode(string tool) => $"sed -i 's/\"-0-0[^\"]*\"/\"-0-0-'{Number}'\"/' {(tool == "cargo" ? "crates" : "libs")}/lib0/src/f0.cpp";
 
+// Where each tool leaves the program. LLD writes its name into it and gold a note of its own; GNU ld writes nothing.
+var programs = new Dictionary<string, string>
+{
+    ["raw"] = "out", ["tazel"] = ".tazel/out", ["bazel"] = "\"$(readlink -f bazel-bin)/app\"", ["gradle"] = "app/build", ["cargo"] = "target/release",
+};
+string LinkerOf(string tool) => Shell(Path.Combine(workload, tool), $"program=$(find {programs[tool]} -name app -type f -perm -u+x -size +8k | head -1); " +
+    "if [ -z \"$program\" ]; then echo unknown; elif readelf -p .comment \"$program\" | grep -q LLD; then echo LLD; " +
+    "elif readelf -SW \"$program\" | grep -q gold-version; then echo gold; else echo 'GNU ld'; fi").Trim();
+
+var linkers = new List<string>();
 var report = new List<Row>();
 var memory = new List<Memory>();
 foreach (var name in chosen)
@@ -128,6 +138,7 @@ foreach (var name in chosen)
         Console.WriteLine($"{name}, {scenario}: {row.Median:F0} ms");
     }
 
+    linkers.Add($"{name}: {LinkerOf(name)}");
     if (!quick)
     {
         Shell(directory, $"{clean}; {stop}");
@@ -148,7 +159,8 @@ var versions = string.Join('\n', new[]
 
 var text = new StringBuilder();
 text.AppendLine(CultureInfo.InvariantCulture, $"{libraries} libraries with {files} sources each, GCC, `-std=c++17 -O2`, {jobs} jobs, {runs} runs of each scenario.").AppendLine()
-    .AppendLine($"Machine: {machine}").AppendLine().AppendLine("```text").AppendLine(versions).AppendLine("```").AppendLine();
+    .AppendLine($"Machine: {machine}").AppendLine()
+    .AppendLine($"Linkers: {string.Join(", ", linkers)}").AppendLine().AppendLine("```text").AppendLine(versions).AppendLine("```").AppendLine();
 foreach (var scenario in report.Select(row => row.Scenario).Distinct())
 {
     text.AppendLine($"### {char.ToUpperInvariant(scenario[0])}{scenario[1..]}").AppendLine()

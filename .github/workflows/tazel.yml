@@ -34,6 +34,10 @@ on:
         description: Only builds with little or nothing to do
         type: boolean
         default: false
+      lld:
+        description: Install LLD, which Bazel and Tazel take by themselves
+        type: boolean
+        default: false
   pull_request:
     paths:
       - tazel/*.cs
@@ -80,6 +84,12 @@ jobs:
           echo "$HYPERFINE_SHA256  $name.tar.gz" | sha256sum --check --strict
           tar xf "$name.tar.gz"
           echo "$PWD/$name" >> "$GITHUB_PATH"
+
+      - name: Install LLD
+        if: ${{ inputs.lld }}
+        run: |
+          sudo apt-get update --quiet && sudo apt-get install --quiet --yes lld
+          ld.lld --version
 
       - name: Install a release of Tazel
         if: ${{ !env.TAZEL_COMMIT }}
