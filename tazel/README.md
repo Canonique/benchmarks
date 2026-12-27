@@ -31,11 +31,45 @@ end, measured with hyperfine. Memory is read from a scope of its own during a cl
 compared with each other: the largest sum of the resident memory of all processes, sampled every 10 ms, and the peak of
 the cgroup, which counts the page cache too.
 
+## Results
+
+Medians. Each table is one run on one machine; do not compare numbers of different tables.
+
+### Tazel 0.8.4, 1,000 Sources ([2026-12-27](results/2026-12-27-tazel-0.8.4-medium/results.md))
+
+| Scenario | Tazel | Bazel | Gradle | Cargo |
+| --- | ---: | ---: | ---: | ---: |
+| Clean build, daemon cold | **110.8 s** | 116.8 s | 138.5 s | 112.3 s |
+| Clean build, daemon warm | **109.2 s** | 116.3 s | 131.9 s | 112.4 s |
+| One source edited | **658 ms** | 782 ms | 2,441 ms | 3,230 ms |
+| No-op build | **115 ms** | 166 ms | 1,229 ms | 127 ms |
+| No-op build, daemon cold | 952 ms | 5,053 ms | 7,795 ms | **129 ms** |
+| Comment added to a common header | 108.7 s | 110.2 s | 129.1 s | **108.7 s** |
+| Macro changed in a common header | 109.5 s | 110.9 s | 131.5 s | **109.2 s** |
+
+### Tazel 0.8.5, 100 Sources ([2026-12-27](results/2026-12-27-tazel-0.8.5-small/results.md))
+
+| Scenario | Tazel | Bazel | Gradle | Cargo |
+| --- | ---: | ---: | ---: | ---: |
+| Clean build, daemon cold | **12.9 s** | 15.9 s | 19.5 s | 13.5 s |
+| Clean build, daemon warm | **11.2 s** | 12.6 s | 14.4 s | 13.8 s |
+| One source edited | **397 ms** | 498 ms | 1,295 ms | 1,449 ms |
+| No-op build | **8 ms** | 110 ms | 754 ms | 21 ms |
+| No-op build, daemon cold | 410 ms | 4,305 ms | 5,593 ms | **22 ms** |
+| Comment added to a common header | **11.2 s** | 11.5 s | 14.0 s | 11.7 s |
+| Macro changed in a common header | **11.4 s** | 11.8 s | 14.7 s | 11.5 s |
+
+Cargo has no daemon, so its times with a cold and a warm one are the same work.
+
+Earlier: [0.8.3, small](results/2026-12-26-tazel-0.8.3-small/results.md), [0.8.3, medium](results/2026-12-26-tazel-0.8.3-medium/results.md), [0.8.4, small](results/2026-12-27-tazel-0.8.4-small/results.md).
+
 ## What to Know About Each Tool
 
 - **Tazel** up to 0.8.3 has a daemon that runs no commands yet
   ([tazel#220](https://github.com/Canonique/tazel/issues/220)), so its cold and warm times are the same thing measured twice.
 - **Bazel** and **Gradle** do their work in a server or daemon, which stays after a build and keeps its memory.
+- **The linker** is not the same for all: Bazel takes LLD or gold by itself where it finds one. Tazel up to 0.8.5, Gradle and
+  Cargo leave it to GCC, which takes GNU ld. The results so far do not record which one was used.
 - **Cargo** has none. It also compiles the `cc` crate and every `build.rs` in a clean build, which the others have no
   counterpart for. The crate compiles in parallel (its feature `parallel`), but the build script of a library compiles all
   of its sources again when one of them changes.
