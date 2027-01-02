@@ -5,15 +5,20 @@ name: Tazel
 
 # Measures Tazel beside Bazel, Gradle and Cargo on one machine, started by hand. The results are an artifact of the run;
 # they are published with a pull request that adds them to tazel/results. A pull request that changes the benchmark runs
-# the smallest workload once, to see that everything still works.
+# the smallest workload once on each system, to see that everything still works.
 
 on:
   workflow_dispatch:
     inputs:
       tazel:
         description: Version of Tazel, or a full commit of Canonique/tazel to build
-        default: 0.8.3
+        default: 0.8.8
         required: true
+      system:
+        description: System to measure on
+        type: choice
+        options: [linux, macos, windows]
+        default: linux
       libraries:
         description: Libraries of the workload
         default: "50"
@@ -35,7 +40,7 @@ on:
         type: boolean
         default: false
       lld:
-        description: Install LLD, which Bazel and Tazel take by themselves
+        description: Install LLD on Linux, which Bazel and Tazel take by themselves
         type: boolean
         default: false
   pull_request:
@@ -47,13 +52,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: tazel-${{ github.ref }}
+  group: tazel-${{ github.ref }}-${{ inputs.system || 'all' }}-${{ inputs.libraries }}
   cancel-in-progress: false
 
 env:
-  TAZEL_VERSION: ${{ inputs.tazel || '0.8.3' }}
+  TAZEL_VERSION: ${{ inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac' }}
   # A version has dots and a commit has none.
-  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '0.8.3', '.') && inputs.tazel || '' }}
+  TAZEL_COMMIT: ${{ !contains(inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac', '.') && (inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac') || '' }}
   LIBRARIES: ${{ inputs.libraries || '3' }}
   FILES: ${{ inputs.files || '2' }}
   RUNS: ${{ inputs.runs || '2' }}
@@ -64,9 +69,18 @@ env:
 
 jobs:
   measure:
-    name: Measure
-    runs-on: ubuntu-26.04
-    timeout-minutes: 350
+    name: Measure (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.system && format('["{0}"]', inputs.system) || '["linux", "macos", "windows"]') }}
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-26.04' || matrix.system == 'macos' && 'macos-26' || 'windows-2025' }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 350 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.system == 'linux' && 'linux-x64' || matrix.system == 'macos' && 'osx-arm64' || 'win-x64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,42 +93,84 @@ jobs:
       - name: Install hyperfine
         run: |
           mkdir -p "$HOME/tools" && cd "$HOME/tools"
-          name=hyperfine-v$HYPERFINE_VERSION-x86_64-unknown-linux-gnu
-          curl --fail --silent --show-error --location --remote-name "https://github.com/sharkdp/hyperfine/releases/download/v$HYPERFINE_VERSION/$name.tar.gz"
-          echo "$HYPERFINE_SHA256  $name.tar.gz" | sha256sum --check --strict
-          tar xf "$name.tar.gz"
-          echo "$PWD/$name" >> "$GITHUB_PATH"
+          case "$RID" in
+            linux-x64) name=x86_64-unknown-linux-gnu.tar.gz sum=$HYPERFINE_SHA256 ;;
+            osx-arm64) name=aarch64-apple-darwin.tar.gz sum=590b839cfea386b384ce0b42d16daf2910277cf30950656194bb3a5f20dea81e ;;
+            win-x64) name=x86_64-pc-windows-msvc.zip sum=3dec51acee1060908e67948838d6bc0a7aacde0774acebfa4afb220dcf0bc078 ;;
+          esac
+          name=hyperfine-v$HYPERFINE_VERSION-$name
+          curl --fail --silent --show-error --location --remote-name "https://github.com/sharkdp/hyperfine/releases/download/v$HYPERFINE_VERSION/$name"
+          test "$(openssl dgst -sha256 -r "$name" | cut -d' ' -f1)" = "$sum"
+          case "$name" in *.zip) 7z x -y -bso0 "$name" ;; *) tar xf "$name" ;; esac
+          cd "$(dirname "$(find . -name 'hyperfine*' -type f -perm -u+x -size +100k ! -name '*.zip' ! -name '*.gz' | head -1)")"
+          if [ "$RID" = win-x64 ]; then cygpath --windows "$PWD"; else pwd; fi >> "$GITHUB_PATH"
+
+      - name: Install Bazelisk
+        if: matrix.system == 'macos'
+        run: command -v bazelisk || brew install --quiet bazelisk
 
       - name: Install LLD
-        if: ${{ inputs.lld }}
+        if: ${{ inputs.lld && matrix.system == 'linux' }}
         run: |
           sudo apt-get update --quiet && sudo apt-get install --quiet --yes lld
           ld.lld --version
+
+      # The STL of Visual Studio there needs a newer Clang than the image has. Bazel finds it by BAZEL_LLVM, the others on PATH.
+      - name: Install LLVM
+        if: matrix.system == 'windows'
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP "llvm.msi"
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-win64.msi" -OutFile $msi
+          $sha = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
+          if ($sha -ne "288ab326377157a9e02e6fb9724914cc2b55963882d493a405f31dc66e837c12") { throw "LLVM has the SHA-256 $sha" }
+          $llvm = Join-Path $env:RUNNER_TEMP "llvm"
+          $process = Start-Process msiexec.exe -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$llvm`"" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)" }
+          $clang = Get-ChildItem -Path $llvm -Recurse -Filter clang.exe | Select-Object -First 1
+          $clang.DirectoryName >> $env:GITHUB_PATH
+          "BAZEL_LLVM=$(Split-Path $clang.DirectoryName)" >> $env:GITHUB_ENV
 
       - name: Install a release of Tazel
         if: ${{ !env.TAZEL_COMMIT }}
         run: |
           cd "$HOME/tools"
           release=https://github.com/Canonique/tazel/releases/download/tazel-$TAZEL_VERSION
-          curl --fail --silent --show-error --location --remote-name "$release/tazel-$TAZEL_VERSION-linux-x64.tar.xz" --remote-name "$release/tazel-$TAZEL_VERSION.sha256sums"
-          sha256sum --check --strict --ignore-missing "tazel-$TAZEL_VERSION.sha256sums"
-          mkdir tazel && tar xf "tazel-$TAZEL_VERSION-linux-x64.tar.xz" --directory tazel
-          tazel=$(find "$PWD/tazel" -name tazel -type f -perm -u+x | head -1)
-          dirname "$tazel" >> "$GITHUB_PATH"
+          archive=tazel-$TAZEL_VERSION-$RID.$(if [ "$RID" = win-x64 ]; then echo zip; else echo tar.xz; fi)
+          curl --fail --silent --show-error --location --remote-name "$release/$archive" --remote-name "$release/tazel-$TAZEL_VERSION.sha256sums"
+          test "$(openssl dgst -sha256 -r "$archive" | cut -d' ' -f1)" = "$(grep -F "$archive" "tazel-$TAZEL_VERSION.sha256sums" | cut -d' ' -f1)"
+          mkdir tazel
+          case "$archive" in *.zip) 7z x -y -bso0 -otazel "$archive" ;; *) tar xf "$archive" -C tazel ;; esac
+          cd "$(dirname "$(find "$PWD/tazel" \( -name tazel -o -name tazel.exe \) -type f | head -1)")"
+          if [ "$RID" = win-x64 ]; then cygpath --windows "$PWD"; else pwd; fi >> "$GITHUB_PATH"
 
       # As the release workflow of Tazel publishes it. A result of a commit is for its developers and is not published here.
-      - name: Build Tazel from a commit
+      - name: Get the commit of Tazel
         if: ${{ env.TAZEL_COMMIT }}
         run: |
-          git init --quiet "$HOME/tazel-source" && cd "$HOME/tazel-source"
+          git init --quiet tazel-source && cd tazel-source
           git fetch --quiet --depth 1 https://github.com/Canonique/tazel.git "$TAZEL_COMMIT"
           git checkout --quiet FETCH_HEAD
-          dotnet publish src/Canonique.Tazel -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o "$HOME/tools/tazel"
-          echo "$HOME/tools/tazel" >> "$GITHUB_PATH"
           echo "Tazel is built from commit $TAZEL_COMMIT." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Tazel from the commit
+        if: ${{ env.TAZEL_COMMIT && matrix.system != 'windows' }}
+        working-directory: tazel-source
+        run: |
+          dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true -o "$HOME/tools/tazel"
+          echo "$HOME/tools/tazel" >> "$GITHUB_PATH"
+
+      - name: Build Tazel from the commit on Windows
+        if: ${{ env.TAZEL_COMMIT && matrix.system == 'windows' }}
+        working-directory: tazel-source
+        shell: pwsh
+        run: |
+          ./helpers/publish-windows.ps1 -Rid $env:RID -Output "$HOME/tools/tazel"
+          "$HOME/tools/tazel" >> $env:GITHUB_PATH
 
       # The scope that memory is read from needs a user manager, which a runner does not start by itself.
       - name: Start the user manager of systemd
+        if: matrix.system == 'linux'
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
@@ -123,12 +179,16 @@ jobs:
       - name: Generate the workload
         run: dotnet run tazel/generate.cs -- "$RUNNER_TEMP/w" "$LIBRARIES" "$FILES"
 
+      # Gradle takes no other compiler than MSVC on Windows, so it is not comparable there. Bazel has no sandbox there.
       - name: Measure
         run: |
+          # The Macs of GitHub run a job with a priority of -10, and Tazel leaves a command with one of its own out of the daemon.
+          if [ "$RID" = osx-arm64 ]; then sudo renice 0 -p $$ && test "$(ps -o nice= -p $$ | tr -d ' ')" = 0; fi
+          if [ "$RID" = win-x64 ]; then TOOLS=$(echo ",$TOOLS," | sed -e 's/,gradle,/,/' -e 's/,bazel,/,/' -e 's/^,//' -e 's/,$//'); fi
           dotnet run tazel/run.cs -- "$RUNNER_TEMP/w" "$RUNNER_TEMP/results" --runs "$RUNS" --tools "$TOOLS" --quick "$QUICK"
           cat "$RUNNER_TEMP/results/results.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tazel-results
+          name: tazel-results-${{ matrix.system }}
           path: ${{ runner.temp }}/results
