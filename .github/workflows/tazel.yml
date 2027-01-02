@@ -56,9 +56,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAZEL_VERSION: ${{ inputs.tazel || '3383ffe26d5195c59f20ccd31987516d56b13db6' }}
+  TAZEL_VERSION: ${{ inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6' }}
   # A version has dots and a commit has none.
-  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '3383ffe26d5195c59f20ccd31987516d56b13db6', '.') && (inputs.tazel || '3383ffe26d5195c59f20ccd31987516d56b13db6') || '' }}
+  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6', '.') && (inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6') || '' }}
   LIBRARIES: ${{ inputs.libraries || '3' }}
   FILES: ${{ inputs.files || '2' }}
   RUNS: ${{ inputs.runs || '2' }}
