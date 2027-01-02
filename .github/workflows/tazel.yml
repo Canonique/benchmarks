@@ -56,9 +56,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAZEL_VERSION: ${{ inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6' }}
+  TAZEL_VERSION: ${{ inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac' }}
   # A version has dots and a commit has none.
-  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6', '.') && (inputs.tazel || '45422fdb0d71675fcab51381ce470194ebcb52b6') || '' }}
+  TAZEL_COMMIT: ${{ !contains(inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac', '.') && (inputs.tazel || 'bdacd441bf53b160cbc5077f9ba816d23c3488ac') || '' }}
   LIBRARIES: ${{ inputs.libraries || '3' }}
   FILES: ${{ inputs.files || '2' }}
   RUNS: ${{ inputs.runs || '2' }}
@@ -75,7 +75,7 @@ jobs:
       matrix:
         system: ${{ fromJSON(inputs.system && format('["{0}"]', inputs.system) || '["linux", "macos", "windows"]') }}
     runs-on: ${{ matrix.system == 'linux' && 'ubuntu-26.04' || matrix.system == 'macos' && 'macos-26' || 'windows-2025' }}
-    timeout-minutes: 350
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 350 }}
     defaults:
       run:
         shell: bash
