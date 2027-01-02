@@ -56,9 +56,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAZEL_VERSION: ${{ inputs.tazel || '0.8.8' }}
+  TAZEL_VERSION: ${{ inputs.tazel || '3383ffe26d5195c59f20ccd31987516d56b13db6' }}
   # A version has dots and a commit has none.
-  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '0.8.8', '.') && inputs.tazel || '' }}
+  TAZEL_COMMIT: ${{ !contains(inputs.tazel || '3383ffe26d5195c59f20ccd31987516d56b13db6', '.') && inputs.tazel || '' }}
   LIBRARIES: ${{ inputs.libraries || '3' }}
   FILES: ${{ inputs.files || '2' }}
   RUNS: ${{ inputs.runs || '2' }}
@@ -101,7 +101,7 @@ jobs:
           name=hyperfine-v$HYPERFINE_VERSION-$name
           curl --fail --silent --show-error --location --remote-name "https://github.com/sharkdp/hyperfine/releases/download/v$HYPERFINE_VERSION/$name"
           test "$(openssl dgst -sha256 -r "$name" | cut -d' ' -f1)" = "$sum"
-          case "$name" in *.zip) unzip -q "$name" ;; *) tar xf "$name" ;; esac
+          case "$name" in *.zip) 7z x -y -bso0 "$name" ;; *) tar xf "$name" ;; esac
           cd "$(dirname "$(find . -name 'hyperfine*' -type f -perm -u+x -size +100k ! -name '*.zip' ! -name '*.gz' | head -1)")"
           if [ "$RID" = win-x64 ]; then cygpath --windows "$PWD"; else pwd; fi >> "$GITHUB_PATH"
 
@@ -124,7 +124,7 @@ jobs:
           curl --fail --silent --show-error --location --remote-name "$release/$archive" --remote-name "$release/tazel-$TAZEL_VERSION.sha256sums"
           test "$(openssl dgst -sha256 -r "$archive" | cut -d' ' -f1)" = "$(grep -F "$archive" "tazel-$TAZEL_VERSION.sha256sums" | cut -d' ' -f1)"
           mkdir tazel
-          case "$archive" in *.zip) unzip -q "$archive" -d tazel ;; *) tar xf "$archive" -C tazel ;; esac
+          case "$archive" in *.zip) 7z x -y -bso0 -otazel "$archive" ;; *) tar xf "$archive" -C tazel ;; esac
           cd "$(dirname "$(find "$PWD/tazel" \( -name tazel -o -name tazel.exe \) -type f | head -1)")"
           if [ "$RID" = win-x64 ]; then cygpath --windows "$PWD"; else pwd; fi >> "$GITHUB_PATH"
 
