@@ -182,6 +182,8 @@ jobs:
       # Gradle takes no other compiler than MSVC on Windows, so it is not comparable there. Bazel has no sandbox there.
       - name: Measure
         run: |
+          # The Macs of GitHub run a job with a priority of -10, and Tazel leaves a command with one of its own out of the daemon.
+          if [ "$RID" = osx-arm64 ]; then sudo renice 0 -p $$ && test "$(ps -o nice= -p $$ | tr -d ' ')" = 0; fi
           if [ "$RID" = win-x64 ]; then TOOLS=$(echo ",$TOOLS," | sed -e 's/,gradle,/,/' -e 's/,bazel,/,/' -e 's/^,//' -e 's/,$//'); fi
           dotnet run tazel/run.cs -- "$RUNNER_TEMP/w" "$RUNNER_TEMP/results" --runs "$RUNS" --tools "$TOOLS" --quick "$QUICK"
           cat "$RUNNER_TEMP/results/results.md" >> "$GITHUB_STEP_SUMMARY"
