@@ -9,7 +9,8 @@ What a user waits for when building the same C++ project with each tool.
 
 `generate.cs` writes one project in the layout of each tool: static libraries of which each depends on the two before it,
 and a program that uses the last. All tools compile the same sources with GCC, `-std=c++17 -O2`, and the same number of
-jobs. Cargo builds the C++ with the `cc` crate from `build.rs`, the usual way for a Rust project that has some.
+jobs. On macOS and Windows they compile with Clang instead. Bazel takes it on Windows as `clang-cl` with `/std:c++17 /O2`.
+Gradle is left out there, as it takes MSVC. Cargo builds the C++ with the `cc` crate from `build.rs`, the usual way for a Rust project that has some.
 
 `raw` is no tool: a shell script that calls `g++`, `ar` and the linker, and nothing else. What a tool takes beyond it is
 the tool's own time.
@@ -29,7 +30,7 @@ the tool's own time.
 Local and remote caches that would answer a clean build are off or emptied. Times go from the start of the command to its
 end, measured with hyperfine. Memory is read from a scope of its own during a clean build, in two ways that must not be
 compared with each other: the largest sum of the resident memory of all processes, sampled every 10 ms, and the peak of
-the cgroup, which counts the page cache too.
+the cgroup, which counts the page cache too. Memory is measured on Linux only.
 
 ## Results
 

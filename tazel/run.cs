@@ -8,7 +8,9 @@
 //
 // Usage: dotnet run tazel/run.cs -- <workload directory> <results directory> [--runs <n>] [--jobs <n>] [--tools a,b] [--quick true]
 // --quick leaves out what compiles the whole project: clean builds, changes of the common header, and memory.
-// Needs hyperfine 2, systemd's user manager (cgroup v2), GCC, and each tool on PATH; TAZEL names the tazel to measure.
+// Needs hyperfine 2, perl, the compiler (GCC on Linux, Clang elsewhere) and each tool on PATH; TAZEL names the tazel to
+// measure. Memory is measured on Linux alone and needs systemd's user manager (cgroup v2). On Windows the shell is the bash
+// of Git, and a tazel that is a program in C there starts as it does for a user of cmd.exe.
 
 using System;
 using System.Collections.Generic;
@@ -56,14 +58,21 @@ for (var i = 2; i + 1 < args.Length; i += 2)
 }
 
 Directory.CreateDirectory(results);
+var isLinux = OperatingSystem.IsLinux();
+var cxx = isLinux ? "g++" : "clang++";
+// The bash of Windows itself would be found first, and that is one of the Subsystem for Linux.
+var bash = OperatingSystem.IsWindows() ? "C:/PROGRA~1/Git/usr/bin/bash.exe" : "bash";
+// It would make a path out of //app:app otherwise.
+Environment.SetEnvironmentVariable("MSYS_NO_PATHCONV", "1");
 var tazel = Environment.GetEnvironmentVariable("TAZEL") is { Length: > 0 } path ? path : "tazel";
 // Tazel keeps caches and its daemon below its home. One of the workload's own is emptied without touching the user's.
 Environment.SetEnvironmentVariable("TAZEL_HOME", Path.Combine(workload, "tazel-home"));
 Environment.SetEnvironmentVariable("TAZEL_DAEMON", "start");
 Environment.SetEnvironmentVariable("JOBS", jobs.ToString(CultureInfo.InvariantCulture));
-// The same compiler for all: Gradle takes GCC, Tazel's workload registers it, Bazel and cc read CC and CXX.
-Environment.SetEnvironmentVariable("CC", "gcc");
-Environment.SetEnvironmentVariable("CXX", "g++");
+// The same compiler for all: Gradle takes GCC on Linux and Clang on macOS, Tazel's workload registers GCC and Tazel takes
+// Clang by itself, Bazel and cc read CC and CXX.
+Environment.SetEnvironmentVariable("CC", isLinux ? "gcc" : "clang");
+Environment.SetEnvironmentVariable("CXX", cxx);
 var libraries = Directory.GetDirectories(Path.Combine(workload, "tazel", "libs")).Length;
 var files = Directory.GetFiles(Path.Combine(workload, "tazel", "libs", "lib0", "src")).Length;
 
@@ -82,11 +91,12 @@ var tools = new Dictionary<string, (string Build, string Clean, string Stop)>
 
 const string Header = "common/include/common/config.hpp";
 // Every edit differs from the last: Tazel and Bazel judge files by their content, not their time.
-const string Number = "$(( $(date +%s%N) / 1000000 % 900000000 + 100000000 ))";
+// perl does it the same way everywhere; date and sed -i differ between GNU and BSD.
+const string Number = "$(perl -MTime::HiRes=time -e 'print int(time() * 1000) % 900000000 + 100000000')";
 var newComment = $"echo \"// {Number}\" >> {Header}";
-var newValue = $"sed -i \"s/BENCH_VERSION .*/BENCH_VERSION {Number}/\" {Header}";
+var newValue = $"perl -pi -e \"s/BENCH_VERSION .*/BENCH_VERSION {Number}/\" {Header}";
 // A text the function uses, so that the object file changes and the archive and the program have to be made again.
-string NewCode(string tool) => $"sed -i 's/\"-0-0[^\"]*\"/\"-0-0-'{Number}'\"/' {(tool == "cargo" ? "crates" : "libs")}/lib0/src/f0.cpp";
+string NewCode(string tool) => $"perl -pi -e 's/\"-0-0[^\"]*\"/\"-0-0-'{Number}'\"/' {(tool == "cargo" ? "crates" : "libs")}/lib0/src/f0.cpp";
 
 // Where each tool leaves the program. LLD writes its name into it and gold a note of its own; GNU ld writes nothing.
 var programs = new Dictionary<string, string>
@@ -95,7 +105,7 @@ var programs = new Dictionary<string, string>
     ["bazel-local"] = "\"$(readlink -f bazel-bin)/app\"", ["gradle"] = "app/build", ["cargo"] = "target/release",
 };
 string DirectoryOf(string tool) => Path.Combine(workload, tool == "bazel-local" ? "bazel" : tool);
-string LinkerOf(string tool) => Shell(DirectoryOf(tool), $"program=$(find {programs[tool]} -name app -type f -perm -u+x -size +8k | head -1); " +
+string LinkerOf(string tool) => !isLinux ? "of the system" : Shell(DirectoryOf(tool), $"program=$(find {programs[tool]} -name app -type f -perm -u+x -size +8k | head -1); " +
     "if [ -z \"$program\" ]; then echo unknown; elif readelf -p .comment \"$program\" | grep -q LLD; then echo LLD; " +
     "elif readelf -SW \"$program\" | grep -q gold-version; then echo gold; else echo 'GNU ld'; fi").Trim();
 
@@ -130,7 +140,7 @@ foreach (var name in chosen)
     foreach (var (scenario, command, prepare, warmup) in scenarios)
     {
         var json = Path.Combine(results, $"{name}-{Slug(scenario)}.json");
-        Shell(directory, $"hyperfine --shell bash --style basic --runs {runs} --warmup {warmup} " +
+        Shell(directory, $"hyperfine --shell {bash} --style basic --runs {runs} --warmup {warmup} " +
             $"--prepare {Quote(prepare)} --export-json {Quote(json)} {Quote(command)}");
         using var document = JsonDocument.Parse(File.ReadAllText(json));
         var times = document.RootElement.GetProperty("results")[0].GetProperty("measurements").EnumerateArray()
@@ -143,7 +153,7 @@ foreach (var name in chosen)
     }
 
     linkers.Add($"{name}: {LinkerOf(name)}");
-    if (!quick)
+    if (!quick && isLinux)
     {
         Shell(directory, $"{clean}; {stop}");
         memory.Add(MemoryOf(name, directory, build));
@@ -152,17 +162,20 @@ foreach (var name in chosen)
     Shell(directory, stop);
 }
 
-var machine = Shell(workload, "export LC_ALL=C; echo \"$(lscpu | sed -n 's/^Model name: *//p' | head -1), $(nproc) logical processors, " +
+var machine = OperatingSystem.IsMacOS()
+    ? Shell(workload, "echo \"$(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.logicalcpu) logical processors, $(( $(sysctl -n hw.memsize) / 1048576 )) MiB, macOS $(sw_vers -productVersion)\"").Trim()
+    : !isLinux ? $"{Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")}, {Environment.ProcessorCount} logical processors, {GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >> 20} MiB, {System.Runtime.InteropServices.RuntimeInformation.OSDescription}"
+    : Shell(workload, "export LC_ALL=C; echo \"$(lscpu | sed -n 's/^Model name: *//p' | head -1), $(nproc) logical processors, " +
     "$(free -m | awk '/^Mem:/ {print $2}') MiB, $(. /etc/os-release; echo $PRETTY_NAME), Linux $(uname -r)\"").Trim();
 var versions = string.Join('\n', new[]
 {
-    "g++ --version | head -1", "hyperfine --version",
+    $"{cxx} --version | head -1", "hyperfine --version",
     chosen.Contains("tazel") ? $"{tazel} version" : "", chosen.Any(name => name.StartsWith("bazel", StringComparison.Ordinal)) ? "cd ../bazel && bazelisk --version" : "",
     chosen.Contains("gradle") ? "gradle --version | grep '^Gradle'" : "", chosen.Contains("cargo") ? "cargo --version" : "",
 }.Where(command => command.Length > 0).Select(command => Shell(Path.Combine(workload, "raw"), command).Trim()));
 
 var text = new StringBuilder();
-text.AppendLine(CultureInfo.InvariantCulture, $"{libraries} libraries with {files} sources each, GCC, `-std=c++17 -O2`, {jobs} jobs, {runs} runs of each scenario.").AppendLine()
+text.AppendLine(CultureInfo.InvariantCulture, $"{libraries} libraries with {files} sources each, {(isLinux ? "GCC" : "Clang")}, `-std=c++17 -O2`, {jobs} jobs, {runs} runs of each scenario.").AppendLine()
     .AppendLine($"Machine: {machine}").AppendLine()
     .AppendLine($"Linkers: {string.Join(", ", linkers)}").AppendLine().AppendLine("```text").AppendLine(versions).AppendLine("```").AppendLine();
 foreach (var scenario in report.Select(row => row.Scenario).Distinct())
@@ -254,9 +267,9 @@ static string Slug(string text) => string.Concat(text.Replace(", ", "-", StringC
 
 static string Quote(string text) => "'" + text.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
-static string Shell(string directory, string command)
+string Shell(string directory, string command)
 {
-    var start = new ProcessStartInfo("bash", ["-c", command]) { WorkingDirectory = directory, RedirectStandardOutput = true };
+    var start = new ProcessStartInfo(bash, ["-c", command]) { WorkingDirectory = directory, RedirectStandardOutput = true };
     using var process = Process.Start(start)!;
     var output = process.StandardOutput.ReadToEnd();
     process.WaitForExit();

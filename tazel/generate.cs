@@ -22,6 +22,11 @@ const string Bazel = "9.4.0";
 const string RulesCc = "0.2.31";
 const string CcCrate = "1.16.0";
 string[] Flags = ["-std=c++17", "-O2"];
+// On macOS and Windows all tools compile with Clang: it is what Xcode has, and on Windows the one compiler that Tazel takes.
+// Bazel takes it there as clang-cl, which has the options of MSVC.
+var isLinux = OperatingSystem.IsLinux();
+var isWindows = OperatingSystem.IsWindows();
+var (cxx, ar) = isLinux ? ("g++", "ar") : ("clang++", isWindows ? "llvm-ar" : "ar");
 
 if (args.Length != 3 || !int.TryParse(args[1], CultureInfo.InvariantCulture, out var libraries) || libraries < 2 ||
     !int.TryParse(args[2], CultureInfo.InvariantCulture, out var files) || files < 1)
@@ -133,15 +138,15 @@ void WriteRaw(string root)
 {
     var flags = string.Join(" ", Flags);
     var archives = string.Join(" ", Enumerable.Range(0, libraries).Reverse().Select(k => $"out/{Lib(k)}.a"));
-    string Compile(int k, string f) => $"g++ {flags} -Icommon/include" + string.Concat(DependenciesOf(k).Prepend(k).Select(d => $" -Ilibs/{Lib(d)}/include")) +
+    string Compile(int k, string f) => $"{cxx} {flags} -Icommon/include" + string.Concat(DependenciesOf(k).Prepend(k).Select(d => $" -Ilibs/{Lib(d)}/include")) +
         $" -c libs/{Lib(k)}/src/{f}.cpp -o out/{Lib(k)}/{f}.o";
-    // rcsD: the archive is made anew, as the tools make it.
-    string Archive(int k) => $"rm -f out/{Lib(k)}.a; ar rcsD out/{Lib(k)}.a out/{Lib(k)}/*.o";
-    var link = $"g++ -o out/app out/main.o {archives}";
+    // The archive is made anew, as the tools make it, and without times; the ar of macOS has no D for that.
+    string Archive(int k) => $"rm -f out/{Lib(k)}.a; {ar} {(OperatingSystem.IsMacOS() ? "rcs" : "rcsD")} out/{Lib(k)}.a out/{Lib(k)}/*.o";
+    var link = $"{cxx} -o out/app{(isWindows ? ".exe" : "")} out/main.o {archives}";
     var all = new StringBuilder("#!/bin/sh\n# Everything, with $JOBS compilers at once.\nset -e\n");
     all.Append(CultureInfo.InvariantCulture, $"mkdir -p {string.Join(" ", Enumerable.Range(0, libraries).Select(k => $"out/{Lib(k)}"))}\n");
     all.Append("xargs -P \"${JOBS:-1}\" -I{} sh -c '{}' <<'END'\n");
-    all.Append(CultureInfo.InvariantCulture, $"g++ {flags} -Icommon/include -Ilibs/{Lib(libraries - 1)}/include -c app/src/main.cpp -o out/main.o\n");
+    all.Append(CultureInfo.InvariantCulture, $"{cxx} {flags} -Icommon/include -Ilibs/{Lib(libraries - 1)}/include -c app/src/main.cpp -o out/main.o\n");
     for (var k = 0; k < libraries; k++)
     {
         for (var f = 0; f < files; f++)
@@ -157,21 +162,16 @@ void WriteRaw(string root)
 
 void WriteTazel(string root)
 {
-    Write(Path.Combine(root, "MODULE.csx"), """
+    Write(Path.Combine(root, "MODULE.csx"), $$"""
         using Canonique.Tazel.Dsl.Module.Prelude;
         module = Module.Define(new() { Group = "com.example", Name = "bench", Version = "1.0.0" });
-        toolchains = Toolchains.Define("//toolchains:gcc");
+        {{(isLinux ? "toolchains = Toolchains.Define(\"//toolchains:gcc\");" : "// Clang on PATH is what Tazel takes by itself.")}}
         """);
-    Write(Path.Combine(root, "toolchains", "BUILD.csx"), """
-        using Canonique.Tazel.Dsl.Build.Toolchain.Prelude;
-        using Canonique.Tazel.Dsl.Common;
-        CC.Toolchain("gcc", new()
-        {
-            ExecutionPlatform = Platform.LinuxAmd64,
-            TargetPlatform = Platform.LinuxAmd64,
-            Tools = new() { CCompiler = "gcc", CppCompiler = "g++", Linker = "g++", Archiver = "ar" },
-        });
-        """);
+    if (isLinux)
+    {
+        WriteGcc(root);
+    }
+
     var flags = string.Join(", ", Flags.Select(Quote));
     Write(Path.Combine(root, "common", "BUILD.csx"), """
         using Canonique.Tazel.Dsl.Build.Prelude;
@@ -200,6 +200,20 @@ void WriteTazel(string root)
         """);
 }
 
+void WriteGcc(string root)
+{
+    Write(Path.Combine(root, "toolchains", "BUILD.csx"), """
+        using Canonique.Tazel.Dsl.Build.Toolchain.Prelude;
+        using Canonique.Tazel.Dsl.Common;
+        CC.Toolchain("gcc", new()
+        {
+            ExecutionPlatform = Platform.LinuxAmd64,
+            TargetPlatform = Platform.LinuxAmd64,
+            Tools = new() { CCompiler = "gcc", CppCompiler = "g++", Linker = "g++", Archiver = "ar" },
+        });
+        """);
+}
+
 void WriteBazel(string root)
 {
     Write(Path.Combine(root, ".bazelversion"), Bazel + "\n");
@@ -207,9 +221,27 @@ void WriteBazel(string root)
         module(name = "bench", version = "1.0.0")
         bazel_dep(name = "rules_cc", version = "{RulesCc}")
         """);
-    // No disk or remote cache: a clean build is clean.
-    Write(Path.Combine(root, ".bazelrc"), "common --disk_cache= --remote_cache=\n");
-    var copts = string.Join(", ", Flags.Select(Quote));
+    // No disk or remote cache: a clean build is clean. Paths on Windows are too long below the user's directory.
+    Write(Path.Combine(root, ".bazelrc"), "common --disk_cache= --remote_cache=\n" + (isWindows
+        ? "startup --output_user_root=C:/b\nbuild --extra_toolchains=@local_config_cc//:cc-toolchain-x64_windows-clang-cl " +
+            "--extra_execution_platforms=//:clang_cl --host_platform=//:clang_cl\n"
+        : ""));
+    if (isWindows)
+    {
+        // As Bazel's documentation has it for Clang on Windows.
+        Write(Path.Combine(root, "MODULE.bazel"), $"""
+            module(name = "bench", version = "1.0.0")
+            bazel_dep(name = "rules_cc", version = "{RulesCc}")
+            bazel_dep(name = "platforms", version = "1.0.0")
+            cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension")
+            use_repo(cc_configure, "local_config_cc")
+            """);
+        Write(Path.Combine(root, "BUILD.bazel"), """
+            platform(name = "clang_cl", constraint_values = ["@platforms//cpu:x86_64", "@platforms//os:windows", "@bazel_tools//tools/cpp:clang-cl"])
+            """);
+    }
+
+    var copts = string.Join(", ", (isWindows ? ["/std:c++17", "/O2"] : Flags).Select(Quote));
     Write(Path.Combine(root, "common", "BUILD.bazel"), """
         load("@rules_cc//cc:cc_library.bzl", "cc_library")
         cc_library(name = "common", hdrs = glob(["include/**/*.hpp"]), includes = ["include"], visibility = ["//visibility:public"])
