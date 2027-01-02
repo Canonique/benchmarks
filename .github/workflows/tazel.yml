@@ -52,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tazel-${{ github.ref }}
+  group: tazel-${{ github.ref }}-${{ inputs.system || 'all' }}-${{ inputs.libraries }}
   cancel-in-progress: false
 
 env:
